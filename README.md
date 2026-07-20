@@ -1,66 +1,60 @@
-# Customer Churn Prediction — Production Setup (₹0 cost)
+# Customer Churn Prediction API
 
-## What changed from the notebook
+Predicts whether a telecom customer is likely to churn, based on the
+ConnectTel churn dataset. Started as a Colab notebook project, fixed it up
+and turned it into an actual API you can hit.
 
-1. **Data leakage fixed** — the original notebook fit `StandardScaler` on the
-   full dataset before splitting into train/test. That leaks test-set
-   statistics into training. Now: split first, `scaler.fit_transform()` on
-   train only, `scaler.transform()` on test.
-2. **SMOTE applied to training data only** — never balance the test set,
-   or your evaluation numbers become fake.
-3. **Categorical encoding made deterministic** — `pd.get_dummies()` breaks
-   on a single row (a column with only one observed value produces zero
-   dummy columns, since `drop_first` removes the only level). The API
-   builds every dummy column manually so single-customer predictions are
-   reliable.
-4. **Model + preprocessing saved as artifacts** (`model.pkl`, `scaler.pkl`,
-   `feature_columns.pkl`, `numerical_features.pkl`) so the API doesn't
-   retrain on every request — it just loads and predicts.
+## What's in here
 
-## Files
+- `train.py` - trains the model, saves it as .pkl files
+- `app.py` - FastAPI app that loads the model and serves predictions
+- `requirements.txt` - deps
 
-- `train.py` — run once to train the model and produce the `.pkl` artifacts
-- `app.py` — FastAPI service that loads the artifacts and serves `/predict`
-- `requirements.txt` — dependencies
+## Model
 
-## Run locally
+Logistic Regression + SMOTE (for handling class imbalance). Went with LR
+over XGBoost because it's lighter to deploy on free hosting and the SHAP
+explanations are cleaner.
+
+- AUC-ROC: 0.828
+- Recall: 70% (catches 263/374 churners in test set)
+
+## A couple of things I had to fix from the original notebook
+
+1. **Data leakage** - original version scaled the whole dataset before
+   splitting into train/test, which leaks test info into training. Fixed
+   by splitting first, fitting the scaler only on train.
+
+2. **Single prediction bug** - `pd.get_dummies()` doesn't work right when
+   you're encoding just one row (a category with only one value produces
+   zero dummy columns). Took me a while to catch this - the API kept
+   returning near-0 probability for obviously high-risk customers. Fixed
+   with manual encoding that matches the training columns exactly.
+
+## Running it
 
 ```bash
 pip install -r requirements.txt
-python train.py          # creates model.pkl, scaler.pkl, etc.
-uvicorn app:app --reload # starts API at http://127.0.0.1:8000
+python train.py
+uvicorn app:app --reload
 ```
 
-Test it at `http://127.0.0.1:8000/docs` — FastAPI gives you a free
-interactive test UI, no Postman needed.
+Then go to `http://127.0.0.1:8000/docs` to test it.
 
-## Deploy for free (pick one)
+## Deploying (free)
 
-### Option A: Render.com (recommended — easiest)
-1. Push this folder to a GitHub repo.
-2. On Render.com → New → Web Service → connect the repo.
-3. Build command: `pip install -r requirements.txt && python train.py`
-4. Start command: `uvicorn app:app --host 0.0.0.0 --port $PORT`
-5. Free tier: sleeps after 15 min idle, wakes on next request (~30-50s cold start). Fine for a portfolio/demo project.
+Using Render.com free tier:
+- Build command: `pip install -r requirements.txt && python train.py`
+- Start command: `uvicorn app:app --host 0.0.0.0 --port $PORT`
+- Instance: Free
 
-### Option B: Hugging Face Spaces (also free, ML-friendly)
-1. Create a new Space → SDK: Docker (or Gradio/FastAPI template).
-2. Push the same files. HF Spaces free tier has no sleep-timer surprises
-   and is commonly used for ML demos — good if you want it linked from
-   a resume/portfolio.
+Cold starts after 15 min of no traffic (takes ~30s to wake up), but that's
+fine for a portfolio project.
 
-### Option C: Railway.app free tier
-Similar to Render — connect repo, same build/start commands. Free usage
-credit resets monthly; fine for low-traffic demo use.
-
-**Do not pay for any tier.** All three have a genuine free plan sufficient
-for a portfolio project with occasional traffic. If a plan asks for a card
-upfront, skip it — use one of the others.
-
-## Using the API
+## Example request
 
 ```bash
-curl -X POST https://your-deployed-url/predict \
+curl -X POST https://your-app.onrender.com/predict \
   -H "Content-Type: application/json" \
   -d '{
     "gender": "Female", "SeniorCitizen": 0, "Partner": "Yes", "Dependents": "No",
@@ -72,15 +66,7 @@ curl -X POST https://your-deployed-url/predict \
   }'
 ```
 
-Response:
+Returns something like:
 ```json
 {"churn_prediction": 0, "churn_probability": 0.4031, "risk_level": "Medium"}
 ```
-
-## For your resume/portfolio
-
-You can honestly say: "Deployed churn prediction model as a REST API
-(FastAPI) with proper train/test isolation to prevent data leakage,
-hosted on [Render/HF Spaces] free tier." That leakage fix is a real,
-interview-worthy detail — most beginner projects get it wrong exactly
-like the original notebook did.
